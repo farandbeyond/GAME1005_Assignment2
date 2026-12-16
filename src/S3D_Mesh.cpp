@@ -107,7 +107,7 @@ void S3D_CustomLoadMeshObjQuads(S3D_Mesh* mesh, const char* path)
 		fastObjIndex v2 = obj->indices[quadIndex + 2];
 		fastObjIndex v3 = obj->indices[quadIndex + 3];
 		//points are in clockwise? order: 0 -> 1 -> 2 -> 3
-		//so it should instead be 0-1-2, 0-3-2
+		//so it should instead be 0-1-2, 0-2-3
 		fastObjIndex newTris[6] = { v0, v1, v2, v0, v2, v3 };
 		for (int i = 0; i < 6; i++) {
 			fastObjIndex index = newTris[i];
@@ -118,6 +118,61 @@ void S3D_CustomLoadMeshObjQuads(S3D_Mesh* mesh, const char* path)
 			mesh->indices[i + offset] = i + offset;
 		}
 	}
+
+	fast_obj_destroy(obj);
+}
+
+void S3D_CustomLoadMeshObjNgons(S3D_Mesh* mesh, const char* path) {
+	fastObjMesh* obj = fast_obj_read(path);
+
+	int finalIndicies = 0;
+	int incomingFaces = obj->face_count;
+	for (int i = 0; i < incomingFaces; i++) {
+		int verticies = obj->face_vertices[i];
+		//calculate the number of tris based on the number of verticies above 3
+		for (int vc = 3; vc <= verticies; vc++) {
+			finalIndicies += 3;
+		}
+	}
+
+	fastObjIndex* indicies = obj->indices;
+	Vector3* positions = (Vector3*)obj->positions;
+	Vector3* normals = (Vector3*)obj->normals;
+	Vector2* tcoords = (Vector2*)obj->texcoords;
+
+	mesh->positions.resize(finalIndicies);
+	mesh->normals.resize(finalIndicies);
+	mesh->tcoords.resize(finalIndicies);
+	mesh->indices.resize(finalIndicies);
+
+	int currentSourceVertexIndex = 0;
+	int currentMeshVertexIndex = 0;
+	for (int faceIndex = 0; faceIndex < incomingFaces; faceIndex++) {
+		int numVerticies = obj->face_vertices[faceIndex];
+		//calculate the number of tris based on the number of verticies above 3
+		for (unsigned int tc = 0; tc <= numVerticies - 3; tc++) {
+			//0-1-2, 0-2-3, continuing in that pattern...
+			fastObjIndex triFace[3] = {
+				indicies[currentSourceVertexIndex + 0],			//v0
+				indicies[currentSourceVertexIndex + 1 + tc],	//v1
+				indicies[currentSourceVertexIndex + 2 + tc]		//v2
+			};
+
+			for (int i = 0; i < 3; i++) {
+				fastObjIndex index = triFace[i];
+				//our current face, plus 3 for every tri in this face
+				int offset = currentMeshVertexIndex;
+				mesh->positions[i + offset] = positions[index.p];
+				mesh->normals[i + offset] = normals[index.n];
+				mesh->tcoords[i + offset] = tcoords[index.t];
+				mesh->indices[i + offset] = i + offset;
+			}
+			currentMeshVertexIndex += 3;
+		}
+		currentSourceVertexIndex += numVerticies;
+	}
+
+	//if (finalIndicies == 0) return;
 
 	fast_obj_destroy(obj);
 }

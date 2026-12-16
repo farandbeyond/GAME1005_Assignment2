@@ -305,6 +305,14 @@ Vector3 Shader_PointLight(S3D_Fragment fragment, const S3D_UniformData& uniform)
 	return lighting * t;
 }
 
+Vector3 Shader_PointLightIntoNormals(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	float d = Vector3Length(fragment.p - uniform.light.position);
+	float t = 1.0 - Clamp(d / uniform.light.radius, 0.0, 1.0);
+	Vector3 lighting = Shader_Phong(fragment, uniform);
+	lighting *= Shader_Normals(fragment, uniform);
+	return lighting * t;
+}
+
 class Demo6 : public Demo
 {
 private:
@@ -411,6 +419,8 @@ private:
 	Image bridgeTexture;
 
 	void LoadPart3() {
+		//this works :)
+		//S3D_CustomLoadMeshObjNGons(&bridgeMesh, "./assets/meshes/EO_BridgeNGons.obj");
 		S3D_CustomLoadMeshObjQuads(&bridgeMesh, "./assets/meshes/EO_Bridge.obj");
 		bridgeTexture = LoadImage("./assets/textures/BridgeTexture.png");
 		ImageFlipVertical(&bridgeTexture);
@@ -527,9 +537,11 @@ public:
 		{
 			//position a cube at the origin
 			//rotate it continuously about the Y axis
+			float sinTime = sinf(GetTime()) * 0.5 + 0.5;
 			Matrix world =
 				MatrixIdentity();
 				//MatrixRotateY(100.0 * DEG2RAD * GetTime());
+				//MatrixTranslate(0, Lerp(10.0, -10.0, sinTime), 0);
 			Matrix mvp = world * view * proj;
 
 			S3D_UniformData uniform{};
@@ -537,22 +549,22 @@ public:
 			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
 			uniform.mvp = mvp;
 
-			//S3D_CustomLight light;
-			S3D_FragmentShader shader = Shader_Texture;
+			S3D_CustomLight light;
+			S3D_FragmentShader shader = Shader_PointLightIntoNormals;
 			uniform.image = bridgeTexture;
-			//light.position = Vector3{ 0.0, 0.0, 5.0 };
-			//light.direction = Vector3Normalize(Vector3{ 0.0, 0.0, -1.0 });
-			//light.radius = 30.0;
-			//light.fov = DEG2RAD * (30.0 * 0.5); //use half the angle as its measured from center on both sides 
+			
+			light.position = Vector3{ 0.0, Lerp(10.0, -10.0, sinTime), 5.0 };
+			light.direction = Vector3Normalize(Vector3{ 0.0, 0.0, -1.0 });
+			light.radius = 15.0;
+			light.fov = DEG2RAD * (30.0 * 0.5); //use half the angle as its measured from center on both sides 
 
-			//light.color = Vector3{ 1.0, 1.0, 1.0 };
-			//light.ambient = 0.2;
-			//light.diffuse = 0.75;
-			//light.specular = 8.0;
-			//light.specular_power = 64.0;
+			light.color = Vector3{ 1.0, 1.0, 1.0 };
+			light.ambient = 0.25;
+			light.diffuse = 0.75;
+			light.specular = 1.0;
+			light.specular_power = 64.0;
 
-			//uniform.light = light;
-			//S3D_DrawMeshWireframes(renderer, sphere, mvp, RED);
+			uniform.light = light;
 			S3D_DrawMesh(renderer, bridgeMesh, uniform, shader);
 		}
 	}
