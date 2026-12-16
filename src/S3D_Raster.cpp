@@ -1,6 +1,7 @@
 
 inline Color S3D_GetPixelColor(Image image, int x, int y)
 {
+	if (x < 0 || y < 0) return Color(0,0,0,0);
 	Color* pixels = (Color*)image.data;
 	Color color = pixels[y * image.width + x];
 	return color;

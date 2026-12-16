@@ -221,19 +221,124 @@ public:
 	}
 };
 
+Vector3 Shader_Positions(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	Vector3 color = fragment.p;
+	return color;
+}
+
+Vector3 Shader_Barycentric(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	Vector3 color = fragment.bc;
+	return color;
+}
+
+Vector3 Shader_Normals(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	Vector3 color = fragment.n;
+	return color;
+}
+
+Vector3 Shader_TCoords(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	Vector3 color = {fragment.t.x, fragment.t.y, 0.0};
+	return color;
+}
+
+Vector3 Shader_Texture(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	int x = fragment.t.x * (uniform.image.width - 1);
+	int y = fragment.t.y * (uniform.image.height - 1);
+	
+	Vector4 color = ColorNormalize(S3D_GetPixelColor(uniform.image, x, y));
+
+	return { color.x, color.y, color.z };
+}
+
+Vector3 Shader_Lighting(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+
+	Vector3 L = Vector3Normalize(uniform.light.position - fragment.p);
+	float dotNL = fmaxf(Vector3DotProduct(fragment.n, L), 0.0);
+
+	Vector3 color = uniform.light.color * dotNL;
+	return color;
+}
+
+Vector3 Shader_LitTexture(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	int x = fragment.t.x * (uniform.image.width - 1);
+	int y = fragment.t.y * (uniform.image.height - 1);
+
+	Vector4 texColor = ColorNormalize(S3D_GetPixelColor(uniform.image, x, y));
+
+	Vector3 L = Vector3Normalize(uniform.light.position - fragment.p);
+	float dotNL = fmaxf(Vector3DotProduct(fragment.n, L), 0.0);
+
+	Vector3 lightColor = uniform.light.color * dotNL;
+
+	Vector3 color = lightColor * Vector3{texColor.x, texColor.y, texColor.z};
+	return color;
+}
+
+Vector3 Shader_Phong(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	Vector3 L = Vector3Normalize(uniform.light.position - fragment.p);
+	Vector3 V = Vector3Normalize(uniform.cameraPosition - fragment.p);
+	//GLSL evaluates reflect(I, N) as I - 2.0 * dot(N, I) * N
+	//Vector3 R = reflect(-L, N);
+	//I: Incoming direction vector (often from camera to hit point, or from light toward surface—keep your sign convention consistent).
+	//N : Unit - length surface normal(normalize(N)).
+	//copied from the GoogleAI for transparency
+	//Vector3 rayDir = Vector3Normalize(fragment.p - uniform.cameraPosition); // incoming ray direction
+	//reflect(rayDir, fragment.n)
+	//Vector3 R = rayDir - 2.0 * Vector3DotProduct(fragment.n, rayDir) * fragment.n;
+
+	//is this right?
+	Vector3 R = L - 2.0 * Vector3DotProduct(fragment.n, L) * fragment.n;
+	float dotNL = fmaxf(Vector3DotProduct(fragment.n, L), 0.0);
+	float dotVR = fmaxf(Vector3DotProduct(V, R), 0.0);
+
+	Vector3 lightOutput = Vector3(0.0);
+	lightOutput += uniform.light.color * uniform.light.ambient;
+	lightOutput += uniform.light.color * uniform.light.diffuse * dotNL;
+	lightOutput += uniform.light.color * uniform.light.specular * pow(dotVR, uniform.light.specular_power);
+	return lightOutput;
+}
+
+Vector3 Shader_PointLight(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	float d = Vector3Length(fragment.p - uniform.light.position);
+	float t = 1.0 - Clamp(d / uniform.light.radius, 0.0, 1.0);
+	Vector3 lighting = Shader_Phong(fragment, uniform);
+	return lighting * t;
+}
+
 class Demo6 : public Demo
 {
-public:
-
+private:
 	S3D_Mesh mesh;
 	S3D_Camera camera;
+	Image image;
 
+	int currentShader = 6;
+	std::array<S3D_FragmentShader, 7> shaders;
+
+public:
 	void Load(S3D_Renderer* renderer) final
 	{
-		S3D_LoadMeshSphere(&mesh);
+		//S3D_LoadMeshSphere(&mesh);
+		S3D_LoadMeshObj(&mesh, "./assets/meshes/head.obj");
+		image = LoadImage("./assets/textures/head.png");
+		//assert(image.format == RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+		ImageFlipVertical(&image);
 
 		S3D_CameraLookAt(&camera, { 0.0f, 0.0f, 10.0f }, Vector3Zeros, Vector3UnitY);
 		S3D_CameraPerspective(&camera, 90.0f, renderer->width / (float)renderer->height, 0.01f, 1000.0f);
+
+		shaders[0] = Shader_Barycentric;
+		shaders[1] = Shader_Positions;
+		shaders[2] = Shader_Normals;
+		shaders[3] = Shader_TCoords;
+		shaders[4] = Shader_Texture;
+		shaders[5] = Shader_Lighting;
+		shaders[6] = Shader_LitTexture;
+	}
+
+	void Unload(S3D_Renderer* renderer) {
+		S3D_UnloadMesh(&mesh);
+		UnloadImage(image);
 	}
 
 	void Update(S3D_Renderer* renderer) final
@@ -242,20 +347,213 @@ public:
 		S3D_ClearDepth(renderer, 1.0f);
 		S3D_CameraUpdate(&camera, 50.0f, 50.0f);
 
+		if (IsKeyPressed(KEY_TAB)) {
+			++currentShader %= shaders.size();
+		}
+		S3D_FragmentShader shader = shaders[currentShader];
+
 		Matrix view = S3D_CameraViewMatrix(camera);
 		Matrix proj = S3D_CameraProjMatrix(camera);
 
 		{
-			Matrix world = MatrixIdentity();
+			Matrix world = 
+				MatrixIdentity();
 			Matrix mvp = world * view * proj;
 
 			S3D_UniformData uniform{};
 			uniform.world = world;
 			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
 			uniform.mvp = mvp;
+			uniform.image = image;
+			uniform.cameraPosition = camera.position;
+
+			uniform.light.position = 
+				Vector3{ 0.0, 0.0, 0.0 } *
+				MatrixTranslate(0.0, 5.0, 5.0) *
+				MatrixRotateY(100.0 * DEG2RAD * GetTime());
+			uniform.light.color = Vector3Ones;
 			//S3D_DrawMeshWireframes(renderer, sphere, mvp, RED);
-			S3D_DrawMesh(renderer, mesh, uniform, nullptr);
+			S3D_DrawMesh(renderer, mesh, uniform, shader);
 		}
 
+	}
+};
+
+class Demo7 : public Demo {
+private:
+	//A2 - Control/Shared variables
+	int currentPart = 3;
+
+	S3D_Camera camera;
+
+	//A2 - Part1
+	S3D_Mesh sphereMesh;
+
+	void LoadPart1() {
+		S3D_LoadMeshSphere(&sphereMesh);
+	}
+	void UnloadPart1() {
+		S3D_UnloadMesh(&sphereMesh);
+	}
+
+	//A2 - Part2
+	S3D_Mesh cubeMesh;
+
+	void LoadPart2() {
+		S3D_LoadMeshCube(&cubeMesh);
+	}
+	void UnloadPart2() {
+		S3D_UnloadMesh(&cubeMesh);
+	}
+
+	//A2 - Part3
+	S3D_Mesh bridgeMesh;
+	Image bridgeTexture;
+
+	void LoadPart3() {
+		S3D_CustomLoadMeshObjQuads(&bridgeMesh, "./assets/meshes/EO_Bridge.obj");
+		bridgeTexture = LoadImage("./assets/textures/BridgeTexture.png");
+		ImageFlipVertical(&bridgeTexture);
+	}
+	void UnloadPart3() {
+		S3D_UnloadMesh(&bridgeMesh);
+		UnloadImage(bridgeTexture);
+	}
+public:
+	void Load(S3D_Renderer* renderer) final {
+		S3D_CameraLookAt(&camera, { 0.0f, 0.0f, 10.0f }, Vector3Zeros, Vector3UnitY);
+		S3D_CameraPerspective(&camera, 90.0f, renderer->width / (float)renderer->height, 0.01f, 1000.0f);
+
+		LoadPart1();
+		LoadPart2();
+		LoadPart3();
+	}
+	void Unload(S3D_Renderer* renderer) {
+		UnloadPart1();
+		UnloadPart2();
+		UnloadPart3();
+	}
+	void Update(S3D_Renderer* renderer) final
+	{
+
+		S3D_ClearColor(renderer, WHITE);
+		S3D_ClearDepth(renderer, 1.0f);
+		S3D_CameraUpdate(&camera, 10.0f, 10.0f);
+
+
+		//demo contol
+		if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_KP_1)) currentPart = 1;
+		if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_KP_2)) currentPart = 2;
+		if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_KP_3)) currentPart = 3;
+		if (IsKeyPressed(KEY_FOUR) || IsKeyPressed(KEY_KP_4)) currentPart = 4;
+		if (IsKeyPressed(KEY_FIVE) || IsKeyPressed(KEY_KP_5)) currentPart = 5;
+		switch (currentPart) {
+		default: 
+		case 1:
+			UpdatePart1(renderer);
+			break;
+		case 2:
+			UpdatePart2(renderer);
+			break;
+		case 3:
+			UpdatePart3(renderer);
+			break;
+		}
+	}
+
+	void UpdatePart1(S3D_Renderer* renderer) {
+		Matrix view = S3D_CameraViewMatrix(camera);
+		Matrix proj = S3D_CameraProjMatrix(camera);
+		{
+			//Shade a sphere based on its barycentric coordinates
+			S3D_FragmentShader shader = Shader_Barycentric;
+			
+			//animate it in a spiral from the outside of the screen to the inside of the screen
+			//restart the animation after 3 seconds
+			double time = GetTime();
+			float lerpFloat = fmod(time, 3.0) / 3.0;
+			Matrix world =
+				MatrixTranslate(0, Lerp(10.0, 0.0, lerpFloat), 0.0) *
+				MatrixRotateZ(100.0 * DEG2RAD * time);
+			Matrix mvp = world * view * proj;
+
+			S3D_UniformData uniform{};
+			uniform.world = world;
+			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
+			uniform.mvp = mvp;
+
+			S3D_DrawMesh(renderer, sphereMesh, uniform, shader);
+		}
+	}
+	void UpdatePart2(S3D_Renderer* renderer) {
+		Matrix view = S3D_CameraViewMatrix(camera);
+		Matrix proj = S3D_CameraProjMatrix(camera);
+		{
+			//position a cube at the origin
+			//rotate it continuously about the Y axis
+			Matrix world =
+				MatrixRotateY(100.0 * DEG2RAD * GetTime());
+			Matrix mvp = world * view * proj;
+
+			S3D_UniformData uniform{};
+			uniform.world = world;
+			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
+			uniform.mvp = mvp;
+
+			// Apply diffuse lighting lighting to the cube using a white directional light
+			// The light should point along the negative Z axis
+			S3D_CustomLight light;
+			S3D_FragmentShader shader = Shader_PointLight;
+			//light.position = transform(tLight1, vec3(0.0));
+			light.position = Vector3{ 0.0, 0.0, 5.0 };
+			light.direction = Vector3Normalize(Vector3{ 0.0, 0.0, -1.0 });
+			light.radius = 30.0;
+			light.fov = DEG2RAD * (30.0 * 0.5); //use half the angle as its measured from center on both sides 
+
+			light.color = Vector3{ 1.0, 1.0, 1.0 };
+			light.ambient = 0.2;
+			light.diffuse = 0.75;
+			light.specular = 8.0;
+			light.specular_power = 64.0;
+
+			uniform.light = light;
+			//S3D_DrawMeshWireframes(renderer, sphere, mvp, RED);
+			S3D_DrawMesh(renderer, cubeMesh, uniform, shader);
+		}
+	}
+	void UpdatePart3(S3D_Renderer * renderer) {
+		Matrix view = S3D_CameraViewMatrix(camera);
+		Matrix proj = S3D_CameraProjMatrix(camera);
+		{
+			//position a cube at the origin
+			//rotate it continuously about the Y axis
+			Matrix world =
+				MatrixIdentity();
+				//MatrixRotateY(100.0 * DEG2RAD * GetTime());
+			Matrix mvp = world * view * proj;
+
+			S3D_UniformData uniform{};
+			uniform.world = world;
+			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
+			uniform.mvp = mvp;
+
+			//S3D_CustomLight light;
+			S3D_FragmentShader shader = Shader_Texture;
+			uniform.image = bridgeTexture;
+			//light.position = Vector3{ 0.0, 0.0, 5.0 };
+			//light.direction = Vector3Normalize(Vector3{ 0.0, 0.0, -1.0 });
+			//light.radius = 30.0;
+			//light.fov = DEG2RAD * (30.0 * 0.5); //use half the angle as its measured from center on both sides 
+
+			//light.color = Vector3{ 1.0, 1.0, 1.0 };
+			//light.ambient = 0.2;
+			//light.diffuse = 0.75;
+			//light.specular = 8.0;
+			//light.specular_power = 64.0;
+
+			//uniform.light = light;
+			//S3D_DrawMeshWireframes(renderer, sphere, mvp, RED);
+			S3D_DrawMesh(renderer, bridgeMesh, uniform, shader);
+		}
 	}
 };

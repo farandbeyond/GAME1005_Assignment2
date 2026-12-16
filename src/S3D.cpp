@@ -59,6 +59,21 @@ struct S3D_Camera
 	double near, far;
 };
 
+struct S3D_CustomLight
+{
+	Vector3 position;
+	Vector3 direction;
+	float radius;
+	float fov;
+
+	Vector3 color;
+
+	float ambient;
+	float diffuse;
+	float specular;
+	float specular_power;
+};
+
 struct S3D_UniformData
 {
 	Matrix world;
@@ -66,6 +81,9 @@ struct S3D_UniformData
 	Matrix mvp;
 
 	Image image;
+
+	S3D_CustomLight light;
+	Vector3 cameraPosition;
 };
 
 struct S3D_Vertex

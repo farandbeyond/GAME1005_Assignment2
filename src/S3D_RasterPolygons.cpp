@@ -48,8 +48,10 @@ void S3D_DrawMesh(S3D_Renderer* renderer, const S3D_Mesh& mesh, S3D_UniformData 
 
 		S3D_Vertex& v = vertices[i];
 		v.position = position_local * uniform.world;
-		v.normal = normal_local * uniform.normal;
+		v.normal = Vector3Normalize(normal_local * uniform.normal);
 		v.tcoord = tcoord_local;
+		//v.tcoord.x = tcoord_local.x;
+		//v.tcoord.y = 1.0 - tcoord_local.y;
 
 		v.ndc = MatrixPerspectiveDivide(position_local, uniform.mvp);
 		v.screen = S3D_NDCToScreen(renderer, v.ndc);
@@ -79,7 +81,22 @@ void S3D_DrawMesh(S3D_Renderer* renderer, const S3D_Mesh& mesh, S3D_UniformData 
 	}
 
 	// Next class: see if face-culling and degenerate triangle culling fix the "black square" artifacts.
+	for (size_t i = 0; i < vertices.size(); i += 3)
+	{
+		const S3D_Vertex& a = vertices[i + 0];
+		const S3D_Vertex& b = vertices[i + 1];
+		const S3D_Vertex& c = vertices[i + 2];
 
+		Vector2 ab = { b.screen.x - a.screen.x, b.screen.y - a.screen.y };
+		Vector2 ac = { c.screen.x - a.screen.x, c.screen.y - a.screen.y };
+
+		float area = Vector2CrossProduct(ab, ac);
+		if (area < 1.0f) {
+			S3D_Rectangle& aabb = aabbs[i / 3];
+			aabb.min = { 1, 1};
+			aabb.max = { 0, 0};
+		}
+	}
 	// 3. RENDER!!!
 	for (size_t i = 0; i < vertices.size(); i += 3)
 	{
@@ -115,7 +132,8 @@ void S3D_DrawMesh(S3D_Renderer* renderer, const S3D_Mesh& mesh, S3D_UniformData 
 				S3D_SetPixelDepth(renderer->depth_buffer, x, y, depth);
 
 				Vector3 position = v0.position * bc.x + v1.position * bc.y + v2.position * bc.z;
-				Vector3 normal = v0.position * bc.x + v1.position * bc.y + v2.position * bc.z;
+				Vector3 normal = v0.normal * bc.x + v1.normal * bc.y + v2.normal * bc.z;
+				Vector2 tCoord = v0.tcoord * bc.x + v1.tcoord * bc.y + v2.tcoord * bc.z;
 				position = Vector3Clamp(position, Vector3Zeros, Vector3Ones);
 				normal = Vector3Clamp(normal, Vector3Zeros, Vector3Ones);
 
@@ -126,7 +144,18 @@ void S3D_DrawMesh(S3D_Renderer* renderer, const S3D_Mesh& mesh, S3D_UniformData 
 				//Color color_barycentric = ColorFromNormalized({ bc.x, bc.y, bc.z, 1.0f });
 				//Color color_position = ColorFromNormalized({ position.x, position.y, position.z, 1.0f });
 				Color color_normal = ColorFromNormalized({ normal.x, normal.y, normal.z, 1.0f });
-				S3D_SetPixelColor(renderer->color_buffer, x, y, color_normal);
+
+				S3D_Fragment pixel{};
+				pixel.bc = bc;
+				pixel.p = position;
+				pixel.n = normal;
+				pixel.t = tCoord;
+				pixel.depth = depth;
+
+				Vector3 color = shader(pixel, uniform);
+				color = Vector3Clamp(color, Vector3Zeros, Vector3Ones);
+
+				S3D_SetPixelColor(renderer->color_buffer, x, y, ColorFromNormalized({color.x, color.y, color.z, 1.0}));
 			}
 		}
 	}
