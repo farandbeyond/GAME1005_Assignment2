@@ -313,6 +313,35 @@ Vector3 Shader_PointLightIntoNormals(S3D_Fragment fragment, const S3D_UniformDat
 	return lighting * t;
 }
 
+Vector3 Shader_SpotLight(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	Vector3 L = Vector3Normalize(uniform.light.position - fragment.p);
+	Vector3 D = -1 * uniform.light.direction;
+	float angle = acos(Vector3DotProduct(L, D));
+
+	Vector3 lighting = Vector3(0.0);
+	if (angle < uniform.light.fov)
+	{
+		lighting = Shader_PointLight(fragment, uniform);
+	}
+
+	return lighting;
+}
+
+Vector3 Shader_SpotLightTexture(S3D_Fragment fragment, const S3D_UniformData& uniform) {
+	Vector3 L = Vector3Normalize(uniform.light.position - fragment.p);
+	Vector3 D = -1 * uniform.light.direction;
+	float angle = acos(Vector3DotProduct(L, D));
+
+	Vector3 lighting = Vector3(0.0);
+	if (angle < uniform.light.fov)
+	{
+		lighting = Shader_PointLight(fragment, uniform);
+		lighting *= Shader_Texture(fragment, uniform);
+	}
+
+	return lighting;
+}
+
 class Demo6 : public Demo
 {
 private:
@@ -390,7 +419,7 @@ public:
 class Demo7 : public Demo {
 private:
 	//A2 - Control/Shared variables
-	int currentPart = 3;
+	int currentPart = 5;
 
 	S3D_Camera camera;
 
@@ -429,19 +458,49 @@ private:
 		S3D_UnloadMesh(&bridgeMesh);
 		UnloadImage(bridgeTexture);
 	}
+
+	//A2 - Part4
+	S3D_Mesh couchMesh;
+
+	void LoadPart4() {
+		S3D_LoadMeshObj(&couchMesh, "./assets/meshes/Couch.obj");
+	}
+	void UnloadPart4() {
+		S3D_UnloadMesh(&couchMesh);
+	}
+
+	//A2 - Part5
+	S3D_Mesh headMesh;
+	Image headTextureImage;
+
+	void LoadPart5() {
+		S3D_LoadMeshObj(&headMesh, "./assets/meshes/head.obj");
+		headTextureImage = LoadImage("./assets/textures/head.png");
+		//assert(image.format == RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+		ImageFlipVertical(&headTextureImage);
+	}
+	void UnloadPart5() {
+		S3D_UnloadMesh(&headMesh);
+		UnloadImage(headTextureImage);
+	}
 public:
 	void Load(S3D_Renderer* renderer) final {
 		S3D_CameraLookAt(&camera, { 0.0f, 0.0f, 10.0f }, Vector3Zeros, Vector3UnitY);
 		S3D_CameraPerspective(&camera, 90.0f, renderer->width / (float)renderer->height, 0.01f, 1000.0f);
-
+		
 		LoadPart1();
 		LoadPart2();
 		LoadPart3();
+		LoadPart4();
+		LoadPart5();
 	}
 	void Unload(S3D_Renderer* renderer) {
+		S3D_UnloadMesh(&headMesh);
 		UnloadPart1();
 		UnloadPart2();
 		UnloadPart3();
+		UnloadPart4();
+		UnloadPart5();
 	}
 	void Update(S3D_Renderer* renderer) final
 	{
@@ -467,6 +526,12 @@ public:
 			break;
 		case 3:
 			UpdatePart3(renderer);
+			break;
+		case 4:
+			UpdatePart4(renderer);
+			break;
+		case 5:
+			UpdatePart5(renderer);
 			break;
 		}
 	}
@@ -565,6 +630,128 @@ public:
 			light.specular_power = 64.0;
 
 			uniform.light = light;
+			S3D_DrawMesh(renderer, bridgeMesh, uniform, shader);
+		}
+	}
+	void UpdatePart4(S3D_Renderer* renderer) {
+		Matrix view = S3D_CameraViewMatrix(camera);
+		Matrix proj = S3D_CameraProjMatrix(camera);
+		{
+			//position a cube at the origin
+			//rotate it continuously about the Y axis
+			float sinTime = sinf(GetTime()) * 0.5 + 0.5;
+			Matrix world =
+				MatrixIdentity();
+			//MatrixRotateY(100.0 * DEG2RAD * GetTime());
+			//MatrixTranslate(0, Lerp(10.0, -10.0, sinTime), 0);
+			Matrix mvp = world * view * proj;
+
+			S3D_UniformData uniform{};
+			uniform.world = world;
+			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
+			uniform.mvp = mvp;
+			//uniform.image = bridgeTexture;
+
+			//Import a different custom 3D model by loading an obj file.
+			//Apply a spotlight to it.
+			S3D_CustomLight light;
+			S3D_FragmentShader shader = Shader_SpotLight;
+			// The spotlight must be positioned at(0, 8, 0), 
+			// point along the -y axis, have a radius of 10	units, and have a cutoff angle of 45 degrees.
+			light.position = Vector3{ 0.0, 8.0, 0.0 };
+			light.direction = Vector3Normalize(Vector3{ 0.0, -1.0, 0.0 });
+			light.radius = 10.0;
+			light.fov = DEG2RAD * (45.0 * 0.5); //use half the angle as its measured from center on both sides 
+
+			light.color = Vector3{ 1.0, 0.5, 1.0 };
+
+			light.ambient = 0.05;
+			light.diffuse = 0.75;
+			light.specular = 1.0;
+			light.specular_power = 8.0;
+
+			uniform.light = light;
+			//S3D_DrawMeshWireframes(renderer, couchMesh, mvp, BLACK);
+			S3D_DrawMesh(renderer, couchMesh, uniform, shader);
+		}
+	}
+	void UpdatePart5(S3D_Renderer* renderer) {
+		Matrix view = S3D_CameraViewMatrix(camera);
+		Matrix proj = S3D_CameraProjMatrix(camera);
+		double time = GetTime();
+		//Step 1: Rotate a "sun" sphere about the scene
+		Matrix sunWorld;
+		{			
+			//float lerpFloat = fmod(time, 3.0) / 3.0;
+			sunWorld =
+				MatrixTranslate(0, 10.0, 0.0) *
+				MatrixRotateZ(100.0 * DEG2RAD * time);
+			Matrix mvp = sunWorld * view * proj;
+
+
+			S3D_DrawMeshWireframes(renderer, sphereMesh, mvp, YELLOW);
+		}
+		//Step 1.5: Rotate a cube around the sun
+		{
+			Matrix world =
+				MatrixTranslate(2.0, 0.0, 2.0 * sin(time)) *
+				MatrixRotateZ(20 * DEG2RAD * time) *
+				sunWorld;
+			Matrix mvp = world * view * proj;
+
+			S3D_DrawMeshWireframes(renderer, cubeMesh, mvp, BLUE);
+		}
+		//Step 2: Render the face. It will rest directly above the bridge, and have its normal texture
+		{
+			float bounceFloat = sin(time) * 0.5 + 0.5;
+			float slideFloat = cos(time) * 0.5 + 0.5;
+			Matrix world =
+				MatrixRotateY(150.0 * DEG2RAD * time) *
+				MatrixTranslate(Lerp(-6.0, 6.0, slideFloat), Lerp(1.0, 3.0, bounceFloat), 0.0);
+			Matrix mvp = world * view * proj;
+			S3D_UniformData uniform{};
+			uniform.world = world;
+			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
+			uniform.mvp = mvp;
+
+			S3D_FragmentShader shader = Shader_Texture;
+			uniform.image = headTextureImage;
+			
+			S3D_DrawMesh(renderer, headMesh, uniform, shader);
+		}
+		//Step 3: Render the Bridge, just beneath the head. Have the Sun cast a wide spotlight down at it.
+		{
+			Matrix world =
+				MatrixScale(5.0, 5.0, 5.0) *
+				MatrixTranslate(0.0, -1.0, 0.0);
+				
+
+			Matrix mvp = world * view * proj;
+
+			S3D_UniformData uniform{};
+			uniform.world = world;
+			uniform.normal = MatrixTranspose(MatrixInvert(Matrix3x3(world))); // <-- explained later
+			uniform.mvp = mvp;
+
+			S3D_FragmentShader shader = Shader_SpotLightTexture;
+			//S3D_FragmentShader shader = Shader_Barycentric;
+			uniform.image = bridgeTexture;
+
+			S3D_CustomLight light;
+			light.position = Vector3Zeros * sunWorld;
+			//light is always pointing towards the middle
+			light.direction = Vector3Normalize(Vector3Zeros - light.position);
+			light.radius = 20.0;
+			light.fov = DEG2RAD * (15.0 * 0.5); //use half the angle as its measured from center on both sides 
+
+			light.color = Vector3{ 1.0, 1.0, 1.0 };
+
+			light.ambient = 0.05;
+			light.diffuse = 0.95;
+			light.specular = 1.0;
+			light.specular_power = 8.0;
+			uniform.light = light;
+
 			S3D_DrawMesh(renderer, bridgeMesh, uniform, shader);
 		}
 	}
