@@ -298,6 +298,31 @@ Vector3 Shader_Phong(S3D_Fragment fragment, const S3D_UniformData& uniform) {
 	return lightOutput;
 }
 
+Vector3 Shader_DirectionLight(S3D_Fragment fragment, const S3D_UniformData& uniform)
+{
+	Vector3 L = Vector3Normalize(-1 * uniform.light.direction - fragment.p);
+	Vector3 V = Vector3Normalize(uniform.cameraPosition - Vector3{0.0, 0.0, 0.0});
+	//GLSL evaluates reflect(I, N) as I - 2.0 * dot(N, I) * N
+	//Vector3 R = reflect(-L, N);
+	//I: Incoming direction vector (often from camera to hit point, or from light toward surface—keep your sign convention consistent).
+	//N : Unit - length surface normal(normalize(N)).
+	//copied from the GoogleAI for transparency
+	//Vector3 rayDir = Vector3Normalize(fragment.p - uniform.cameraPosition); // incoming ray direction
+	//reflect(rayDir, fragment.n)
+	//Vector3 R = rayDir - 2.0 * Vector3DotProduct(fragment.n, rayDir) * fragment.n;
+
+	//is this right?
+	Vector3 R = L - 2.0 * Vector3DotProduct(fragment.n, L) * fragment.n;
+	float dotNL = fmaxf(Vector3DotProduct(fragment.n, L), 0.0);
+	float dotVR = fmaxf(Vector3DotProduct(V, R), 0.0);
+
+	Vector3 lightOutput = Vector3(0.0);
+	lightOutput += uniform.light.color * uniform.light.ambient;
+	lightOutput += uniform.light.color * uniform.light.diffuse * dotNL;
+	lightOutput += uniform.light.color * uniform.light.specular * pow(dotVR, uniform.light.specular_power);
+	return lightOutput;
+}
+
 Vector3 Shader_PointLight(S3D_Fragment fragment, const S3D_UniformData& uniform) {
 	float d = Vector3Length(fragment.p - uniform.light.position);
 	float t = 1.0 - Clamp(d / uniform.light.radius, 0.0, 1.0);
@@ -420,7 +445,7 @@ public:
 class Demo7 : public Demo {
 private:
 	//A2 - Control/Shared variables
-	int currentPart = 4;
+	int currentPart = 2;
 
 	S3D_Camera camera;
 
@@ -579,7 +604,7 @@ public:
 			// Apply diffuse lighting lighting to the cube using a white directional light
 			// The light should point along the negative Z axis
 			S3D_CustomLight light;
-			S3D_FragmentShader shader = Shader_PointLight;
+			S3D_FragmentShader shader = Shader_DirectionLight;
 			//light.position = transform(tLight1, vec3(0.0));
 			light.position = Vector3{ 0.0, 0.0, 5.0 };
 			light.direction = Vector3Normalize(Vector3{ 0.0, 0.0, -1.0 });
