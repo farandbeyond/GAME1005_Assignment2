@@ -316,7 +316,8 @@ Vector3 Shader_PointLightIntoNormals(S3D_Fragment fragment, const S3D_UniformDat
 Vector3 Shader_SpotLight(S3D_Fragment fragment, const S3D_UniformData& uniform) {
 	Vector3 L = Vector3Normalize(uniform.light.position - fragment.p);
 	Vector3 D = -1 * uniform.light.direction;
-	float angle = acos(Vector3DotProduct(L, D));
+	float dot = Vector3DotProduct(L, D);
+	float angle = acos(dot);
 
 	Vector3 lighting = Vector3(0.0);
 	if (angle < uniform.light.fov)
@@ -419,7 +420,7 @@ public:
 class Demo7 : public Demo {
 private:
 	//A2 - Control/Shared variables
-	int currentPart = 5;
+	int currentPart = 4;
 
 	S3D_Camera camera;
 
@@ -655,6 +656,7 @@ public:
 			//Import a different custom 3D model by loading an obj file.
 			//Apply a spotlight to it.
 			S3D_CustomLight light;
+			//S3D_FragmentShader shader = Shader_Positions;
 			S3D_FragmentShader shader = Shader_SpotLight;
 			// The spotlight must be positioned at(0, 8, 0), 
 			// point along the -y axis, have a radius of 10	units, and have a cutoff angle of 45 degrees.
@@ -662,13 +664,12 @@ public:
 			light.direction = Vector3Normalize(Vector3{ 0.0, -1.0, 0.0 });
 			light.radius = 10.0;
 			light.fov = DEG2RAD * (45.0 * 0.5); //use half the angle as its measured from center on both sides 
-
 			light.color = Vector3{ 1.0, 0.5, 1.0 };
 
 			light.ambient = 0.05;
 			light.diffuse = 0.75;
-			light.specular = 1.0;
-			light.specular_power = 8.0;
+			light.specular = 0.0;
+			light.specular_power = 4.0;
 
 			uniform.light = light;
 			//S3D_DrawMeshWireframes(renderer, couchMesh, mvp, BLACK);
